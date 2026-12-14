@@ -81,9 +81,15 @@ class StartKeyAccessibilityService : AccessibilityService() {
             } catch (_: Exception) { null }
             if (activity != null) {
                 try {
-                    // Opens the selected work-profile copy. Split-screen placement
-                    // remains controlled by Android and the target application's support.
                     launcherApps.startMainActivity(activity.componentName, profile, null, null)
+                    // Ask Android's system UI to dock the newly opened cloned app.
+                    // This action is available only when the device exposes split-screen.
+                    handler.postDelayed({
+                        val splitAction = AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN
+                        if (getSystemActions().any { it.id == splitAction }) {
+                            performGlobalAction(splitAction)
+                        }
+                    }, 700L)
                 } catch (_: Exception) {}
                 return
             }
