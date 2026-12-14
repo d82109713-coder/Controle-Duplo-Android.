@@ -12,8 +12,15 @@ import android.view.accessibility.AccessibilityEvent
 
 class StartKeyAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
-    private var secondStartCount = 0
-    private val resetTap = Runnable { secondStartCount = 0 }
+    private var holdingSecondStart = false
+    private var firedForThisHold = false
+
+    private val holdAction = Runnable {
+        if (holdingSecondStart && !firedForThisHold) {
+            firedForThisHold = true
+            launchSelectedClone()
+        }
+    }
 
     override fun onServiceConnected() {
         serviceInfo = serviceInfo.apply {
@@ -24,14 +31,11 @@ class StartKeyAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
 
     override fun onInterrupt() {
-        handler.removeCallbacks(resetTap)
-        secondStartCount = 0
+        cancelHold()
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
-        if (event.keyCode != KeyEvent.KEYCODE_BUTTON_START ||
-            event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
-
+        if (event.keyCode != KeyEvent.KEYCODE_BUTTON_START) return false
         val pads = mutableListOf<Int>()
         for (deviceId in InputDevice.getDeviceIds()) {
             val device = InputDevice.getDevice(deviceId) ?: continue
@@ -39,19 +43,30 @@ class StartKeyAccessibilityService : AccessibilityService() {
                 device.supportsSource(InputDevice.SOURCE_JOYSTICK)) pads.add(deviceId)
         }
         pads.sort()
-        // Only the second detected controller can trigger the second profile.
-        // The first remains the primary controller; third and later devices are ignored.
-        if (pads.size < 2 || event.deviceId != pads[1]) return false
+        if (pads.size < 2) {
+            cancelHold()
+            return false
+        }
+        // Player 1 is the first detected controller. Only controller 2 triggers.
+        if (event.deviceId != pads[1]) return false
 
-        handler.removeCallbacks(resetTap)
-        secondStartCount++
-        if (secondStartCount >= 2) {
-            secondStartCount = 0
-            launchSelectedClone()
-        } else {
-            handler.postDelayed(resetTap, 600)
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                if (!holdingSecondStart && !firedForThisHold) {
+                    holdingSecondStart = true
+                    handler.removeCallbacks(holdAction)
+                    handler.postDelayed(holdAction, 2000L)
+                }
+            }
+            KeyEvent.ACTION_UP -> cancelHold()
         }
         return false
+    }
+
+    private fun cancelHold() {
+        handler.removeCallbacks(holdAction)
+        holdingSecondStart = false
+        firedForThisHold = false
     }
 
     private fun launchSelectedClone() {
@@ -63,14 +78,13 @@ class StartKeyAccessibilityService : AccessibilityService() {
             if (profile == own) continue
             val activity = try {
                 launcherApps.getActivityList(pkg, profile).firstOrNull()
-            } catch (_: Exception) {
-                null
-            }
+            } catch (_: Exception) { null }
             if (activity != null) {
                 try {
+                    // Opens the selected work-profile copy. Split-screen placement
+                    // remains controlled by Android and the target application's support.
                     launcherApps.startMainActivity(activity.componentName, profile, null, null)
-                } catch (_: Exception) {
-                }
+                } catch (_: Exception) {}
                 return
             }
         }
