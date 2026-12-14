@@ -12,8 +12,8 @@ import android.view.accessibility.AccessibilityEvent
 
 class StartKeyAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
-    private var pendingDevice = -1
-    private val holdAction = Runnable { if (pendingDevice >= 0) launchSelectedClone() }
+    private var secondStartCount = 0
+    private val resetTap = Runnable { secondStartCount = 0 }
 
     override fun onServiceConnected() {
         serviceInfo = serviceInfo.apply {
@@ -24,37 +24,32 @@ class StartKeyAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
 
     override fun onInterrupt() {
-        handler.removeCallbacks(holdAction)
-        pendingDevice = -1
+        handler.removeCallbacks(resetTap)
+        secondStartCount = 0
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
-        if (event.keyCode != KeyEvent.KEYCODE_BUTTON_START) return false
+        if (event.keyCode != KeyEvent.KEYCODE_BUTTON_START ||
+            event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
 
-        val pads = mutableListOf<InputDevice>()
+        val pads = mutableListOf<Int>()
         for (deviceId in InputDevice.getDeviceIds()) {
-            val device = InputDevice.getDevice(deviceId)
-            if (device != null &&
-                (device.supportsSource(InputDevice.SOURCE_GAMEPAD) ||
-                 device.supportsSource(InputDevice.SOURCE_JOYSTICK))) {
-                pads.add(device)
-            }
+            val device = InputDevice.getDevice(deviceId) ?: continue
+            if (device.supportsSource(InputDevice.SOURCE_GAMEPAD) ||
+                device.supportsSource(InputDevice.SOURCE_JOYSTICK)) pads.add(deviceId)
         }
-        pads.sortBy { device -> device.id }
+        pads.sort()
+        // Only the second detected controller can trigger the second profile.
+        // The first remains the primary controller; third and later devices are ignored.
+        if (pads.size < 2 || event.deviceId != pads[1]) return false
 
-        if (pads.size < 2 || event.deviceId != pads.last().id) return false
-
-        when (event.action) {
-            KeyEvent.ACTION_DOWN -> {
-                if (event.repeatCount == 0 && pendingDevice == -1) {
-                    pendingDevice = event.deviceId
-                    handler.postDelayed(holdAction, 2000)
-                }
-            }
-            KeyEvent.ACTION_UP -> {
-                handler.removeCallbacks(holdAction)
-                pendingDevice = -1
-            }
+        handler.removeCallbacks(resetTap)
+        secondStartCount++
+        if (secondStartCount >= 2) {
+            secondStartCount = 0
+            launchSelectedClone()
+        } else {
+            handler.postDelayed(resetTap, 600)
         }
         return false
     }
